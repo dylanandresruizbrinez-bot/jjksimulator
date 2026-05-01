@@ -1,0 +1,251 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<title>Jujutsu Prototype</title>
+<style>
+body { margin:0; overflow:hidden; touch-action:none; font-family:sans-serif; }
+
+/* JOYSTICK */
+#joystick {
+  position:fixed; bottom:80px; left:20px;
+  width:100px; height:100px;
+  background:rgba(255,255,255,0.1);
+  border-radius:50%;
+}
+#stick {
+  width:40px; height:40px;
+  background:#fff; border-radius:50%;
+  position:absolute; top:30px; left:30px;
+}
+
+/* BOTONES DERECHA */
+#ui {
+  position:fixed; bottom:20px; right:20px;
+  display:flex; flex-direction:column; align-items:flex-end;
+}
+.btn {
+  background:#222; color:#fff;
+  border:none; border-radius:12px;
+  margin:6px; padding:12px;
+}
+.small { padding:8px; font-size:12px; }
+
+/* BARRAS */
+.bar {
+  position:fixed; left:20px;
+  width:200px; height:20px;
+  background:#444; border-radius:10px;
+  overflow:hidden;
+}
+#hp { top:20px; }
+#ce { top:50px; }
+
+.fill {
+  height:100%;
+}
+#hp .fill { background:red; }
+#ce .fill { background:purple; }
+
+</style>
+</head>
+<body>
+
+<div id="joystick"><div id="stick"></div></div>
+
+<div id="ui">
+  <button class="btn" id="atk">Golpe</button>
+  <button class="btn small" id="atk2">A</button>
+  <button class="btn small" id="dom">B</button>
+  <button class="btn small" id="heal">C</button>
+</div>
+
+<div id="hp" class="bar"><div class="fill" id="hpFill"></div></div>
+<div id="ce" class="bar"><div class="fill" id="ceFill"></div></div>
+
+<script src="https://cdn.jsdelivr.net/npm/three@0.152/build/three.min.js"></script>
+
+<script>
+// === ESCENA ===
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x87ceeb);
+
+const camera = new THREE.PerspectiveCamera(75, innerWidth/innerHeight, 0.1, 1000);
+const renderer = new THREE.WebGLRenderer();
+renderer.setSize(innerWidth, innerHeight);
+document.body.appendChild(renderer.domElement);
+
+// LUZ
+const light = new THREE.DirectionalLight(0xffffff, 1);
+light.position.set(10,20,10);
+scene.add(light);
+
+// === TERRENO ===
+function noise(x,z){
+  return Math.sin(x*0.2)*Math.cos(z*0.2)*1.5 +
+         Math.sin(x*0.05)*Math.cos(z*0.05)*3;
+}
+
+const geo = new THREE.PlaneGeometry(200,200,64,64);
+geo.rotateX(-Math.PI/2);
+
+for(let i=0;i<geo.attributes.position.count;i++){
+  let x = geo.attributes.position.getX(i);
+  let z = geo.attributes.position.getZ(i);
+  geo.attributes.position.setY(i, noise(x,z));
+}
+geo.computeVertexNormals();
+
+const ground = new THREE.Mesh(geo, new THREE.MeshLambertMaterial({color:0x228B22}));
+scene.add(ground);
+
+// === JUGADOR ===
+let player = new THREE.Vector3(0,5,0);
+
+// === STATS ===
+let hp = 100;
+let ce = 100;
+
+let maxHP = 100;
+let maxCE = 100;
+
+// === ESTADOS ===
+let domainActive = false;
+let domainTimer = 0;
+let healing = false;
+
+// === UI UPDATE ===
+function updateBars(){
+  hpFill.style.width = (hp/maxHP*100)+"%";
+  ceFill.style.width = (ce/maxCE*100)+"%";
+}
+
+// === ATAQUES ===
+document.getElementById("atk").onclick = ()=>{
+  console.log("Golpe normal");
+};
+
+document.getElementById("atk2").onclick = ()=>{
+  if(ce < 20) return;
+
+  ce -= 20;
+
+  let dmg = 20;
+  if(Math.random() < 0.05){
+    dmg *= 2.5;
+    console.log("BLACK FLASH");
+  }
+
+  console.log("Golpe cargado:", dmg);
+};
+
+document.getElementById("dom").onclick = ()=>{
+  if(ce < 30) return;
+
+  ce -= 30;
+  domainActive = true;
+  domainTimer = 5;
+};
+
+document.getElementById("heal").onclick = ()=>{
+  if(ce < 10) return;
+
+  healing = true;
+};
+
+// === JOYSTICK ===
+let joy = {x:0,y:0};
+const stick = document.getElementById("stick");
+const joystick = document.getElementById("joystick");
+
+joystick.addEventListener("touchmove", e=>{
+  const t = e.touches[0];
+  const rect = joystick.getBoundingClientRect();
+
+  let dx = t.clientX - (rect.left+50);
+  let dy = t.clientY - (rect.top+50);
+
+  const max = 40;
+  dx = Math.max(-max, Math.min(max, dx));
+  dy = Math.max(-max, Math.min(max, dy));
+
+  stick.style.left = (30+dx)+"px";
+  stick.style.top  = (30+dy)+"px";
+
+  joy.x = dx/max;
+  joy.y = dy/max;
+});
+
+joystick.addEventListener("touchend", ()=>{
+  joy.x = joy.y = 0;
+  stick.style.left = "30px";
+  stick.style.top = "30px";
+});
+
+// === CAMARA TOUCH ===
+let lastTouch=null;
+
+document.addEventListener("touchmove", e=>{
+  if(e.touches.length==1){
+    let t = e.touches[0];
+    if(lastTouch){
+      let dx = t.clientX - lastTouch.x;
+      camera.rotation.y -= dx*0.005;
+    }
+    lastTouch = {x:t.clientX};
+  }
+});
+document.addEventListener("touchend", ()=> lastTouch=null);
+
+// === LOOP ===
+function animate(){
+  requestAnimationFrame(animate);
+
+  // MOVIMIENTO
+  const dir = new THREE.Vector3(joy.x,0,joy.y);
+  dir.applyAxisAngle(new THREE.Vector3(0,1,0), camera.rotation.y);
+  player.addScaledVector(dir, 0.1);
+
+  // SUELO
+  player.y = noise(player.x, player.z)+2;
+
+  // CAMARA
+  camera.position.set(player.x, player.y+5, player.z+10);
+  camera.lookAt(player);
+
+  // REGEN CE
+  if(ce < maxCE){
+    ce += 0.05;
+  }
+
+  // CURA
+  if(healing){
+    if(ce > 0){
+      hp += 0.1;
+      ce -= 0.1;
+    } else {
+      healing = false;
+    }
+  }
+
+  // LIMITE
+  hp = Math.min(hp, maxHP);
+  ce = Math.min(ce, maxCE);
+
+  // DOMINIO
+  if(domainActive){
+    domainTimer -= 0.016;
+    if(domainTimer <= 0){
+      domainActive = false;
+    }
+  }
+
+  updateBars();
+
+  renderer.render(scene, camera);
+}
+
+animate();
+</script>
+</body>
+</html>
