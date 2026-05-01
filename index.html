@@ -2,9 +2,9 @@
 <html lang="es">
 <head>
 <meta charset="UTF-8">
-<title>Jujutsu Prototype</title>
+<title>Jujutsu Prototype v2</title>
 <style>
-body { margin:0; overflow:hidden; touch-action:none; font-family:sans-serif; }
+body { margin:0; overflow:hidden; touch-action:none; }
 
 /* JOYSTICK */
 #joystick {
@@ -19,7 +19,7 @@ body { margin:0; overflow:hidden; touch-action:none; font-family:sans-serif; }
   position:absolute; top:30px; left:30px;
 }
 
-/* BOTONES DERECHA */
+/* BOTONES */
 #ui {
   position:fixed; bottom:20px; right:20px;
   display:flex; flex-direction:column; align-items:flex-end;
@@ -41,9 +41,7 @@ body { margin:0; overflow:hidden; touch-action:none; font-family:sans-serif; }
 #hp { top:20px; }
 #ce { top:50px; }
 
-.fill {
-  height:100%;
-}
+.fill { height:100%; }
 #hp .fill { background:red; }
 #ce .fill { background:purple; }
 
@@ -103,53 +101,89 @@ scene.add(ground);
 let player = new THREE.Vector3(0,5,0);
 
 // === STATS ===
-let hp = 100;
-let ce = 100;
-
-let maxHP = 100;
-let maxCE = 100;
+let hp = 100, maxHP = 100;
+let ce = 100, maxCE = 100;
 
 // === ESTADOS ===
 let domainActive = false;
 let domainTimer = 0;
 let healing = false;
 
-// === UI UPDATE ===
+// === DOMINIO VISUAL ===
+const domainGeo = new THREE.CircleGeometry(5, 32);
+const domainMat = new THREE.MeshBasicMaterial({color:0x00ffff, transparent:true, opacity:0.3});
+const domainMesh = new THREE.Mesh(domainGeo, domainMat);
+domainMesh.rotation.x = -Math.PI/2;
+scene.add(domainMesh);
+domainMesh.visible = false;
+
+// === ENEMIGOS ===
+let enemies = [];
+
+function spawnEnemy(x,z){
+  const mesh = new THREE.Mesh(
+    new THREE.BoxGeometry(1,2,1),
+    new THREE.MeshLambertMaterial({color:0xff0000})
+  );
+  mesh.position.set(x,2,z);
+  scene.add(mesh);
+
+  enemies.push({
+    mesh: mesh,
+    hp: 50,
+    attackCooldown: 0
+  });
+}
+
+// generar enemigos
+for(let i=0;i<5;i++){
+  spawnEnemy(Math.random()*40-20, Math.random()*40-20);
+}
+
+// === UI ===
 function updateBars(){
   hpFill.style.width = (hp/maxHP*100)+"%";
   ceFill.style.width = (ce/maxCE*100)+"%";
 }
 
-// === ATAQUES ===
-document.getElementById("atk").onclick = ()=>{
-  console.log("Golpe normal");
-};
+// === COMBATE ===
+function hitEnemies(dmg){
+  enemies.forEach(e=>{
+    let dist = e.mesh.position.distanceTo(player);
+    if(dist < 3){
+      e.hp -= dmg;
+      if(e.hp <= 0){
+        scene.remove(e.mesh);
+      }
+    }
+  });
+}
 
-document.getElementById("atk2").onclick = ()=>{
+// BOTONES
+atk.onclick = ()=> hitEnemies(10);
+
+atk2.onclick = ()=>{
   if(ce < 20) return;
-
   ce -= 20;
 
   let dmg = 20;
   if(Math.random() < 0.05){
     dmg *= 2.5;
-    console.log("BLACK FLASH");
   }
 
-  console.log("Golpe cargado:", dmg);
+  hitEnemies(dmg);
 };
 
-document.getElementById("dom").onclick = ()=>{
+dom.onclick = ()=>{
   if(ce < 30) return;
-
   ce -= 30;
   domainActive = true;
   domainTimer = 5;
+  domainMesh.visible = true;
 };
 
-document.getElementById("heal").onclick = ()=>{
+heal.onclick = ()=>{
   if(ce < 10) return;
-
   healing = true;
 };
 
@@ -182,9 +216,8 @@ joystick.addEventListener("touchend", ()=>{
   stick.style.top = "30px";
 });
 
-// === CAMARA TOUCH ===
+// === CAMARA ===
 let lastTouch=null;
-
 document.addEventListener("touchmove", e=>{
   if(e.touches.length==1){
     let t = e.touches[0];
@@ -206,42 +239,68 @@ function animate(){
   dir.applyAxisAngle(new THREE.Vector3(0,1,0), camera.rotation.y);
   player.addScaledVector(dir, 0.1);
 
-  // SUELO
   player.y = noise(player.x, player.z)+2;
 
-  // CAMARA
   camera.position.set(player.x, player.y+5, player.z+10);
   camera.lookAt(player);
 
-  // REGEN CE
-  if(ce < maxCE){
-    ce += 0.05;
-  }
+  // CE regen
+  if(ce < maxCE) ce += 0.05;
 
-  // CURA
+  // curación
   if(healing){
     if(ce > 0){
       hp += 0.1;
       ce -= 0.1;
-    } else {
-      healing = false;
-    }
+    } else healing = false;
   }
 
-  // LIMITE
   hp = Math.min(hp, maxHP);
   ce = Math.min(ce, maxCE);
 
-  // DOMINIO
+  // dominio
   if(domainActive){
     domainTimer -= 0.016;
+    domainMesh.position.set(player.x, player.y-1.9, player.z);
+
     if(domainTimer <= 0){
       domainActive = false;
+      domainMesh.visible = false;
     }
   }
 
-  updateBars();
+  // IA enemigos
+  enemies.forEach(e=>{
+    if(e.hp <= 0) return;
 
+    let dir = player.clone().sub(e.mesh.position).normalize();
+    e.mesh.position.addScaledVector(dir, 0.03);
+
+    let dist = e.mesh.position.distanceTo(player);
+
+    // ataque enemigo
+    if(dist < 2){
+      if(e.attackCooldown <= 0){
+
+        let evade = false;
+        if(domainActive && Math.random() < 0.5){
+          evade = true;
+        }
+
+        if(!evade){
+          hp -= 5;
+        }
+
+        e.attackCooldown = 60;
+      }
+    }
+
+    if(e.attackCooldown > 0){
+      e.attackCooldown--;
+    }
+  });
+
+  updateBars();
   renderer.render(scene, camera);
 }
 
