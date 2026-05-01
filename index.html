@@ -2,309 +2,157 @@
 <html lang="es">
 <head>
 <meta charset="UTF-8">
-<title>Jujutsu Prototype v2</title>
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Jujutsu v4</title>
+
 <style>
-body { margin:0; overflow:hidden; touch-action:none; }
-
-/* JOYSTICK */
-#joystick {
-  position:fixed; bottom:80px; left:20px;
-  width:100px; height:100px;
-  background:rgba(255,255,255,0.1);
-  border-radius:50%;
-}
-#stick {
-  width:40px; height:40px;
-  background:#fff; border-radius:50%;
-  position:absolute; top:30px; left:30px;
-}
-
-/* BOTONES */
-#ui {
-  position:fixed; bottom:20px; right:20px;
-  display:flex; flex-direction:column; align-items:flex-end;
-}
-.btn {
-  background:#222; color:#fff;
-  border:none; border-radius:12px;
-  margin:6px; padding:12px;
-}
-.small { padding:8px; font-size:12px; }
-
-/* BARRAS */
-.bar {
-  position:fixed; left:20px;
-  width:200px; height:20px;
-  background:#444; border-radius:10px;
-  overflow:hidden;
-}
-#hp { top:20px; }
-#ce { top:50px; }
-
-.fill { height:100%; }
-#hp .fill { background:red; }
-#ce .fill { background:purple; }
-
+body{margin:0;overflow:hidden;background:#000}
+#ui{position:fixed;bottom:20px;right:20px}
+button{padding:12px;margin:5px}
 </style>
 </head>
 <body>
 
-<div id="joystick"><div id="stick"></div></div>
-
 <div id="ui">
-  <button class="btn" id="atk">Golpe</button>
-  <button class="btn small" id="atk2">A</button>
-  <button class="btn small" id="dom">B</button>
-  <button class="btn small" id="heal">C</button>
+<button id="atk">Golpe</button>
+<button id="dash">Dash</button>
 </div>
 
-<div id="hp" class="bar"><div class="fill" id="hpFill"></div></div>
-<div id="ce" class="bar"><div class="fill" id="ceFill"></div></div>
-
 <script src="https://cdn.jsdelivr.net/npm/three@0.152/build/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.152/examples/js/loaders/GLTFLoader.js"></script>
 
 <script>
 // === ESCENA ===
 const scene = new THREE.Scene();
-scene.background = new THREE.Color(0x87ceeb);
-
-const camera = new THREE.PerspectiveCamera(75, innerWidth/innerHeight, 0.1, 1000);
+const camera = new THREE.PerspectiveCamera(75,innerWidth/innerHeight,0.1,1000);
 const renderer = new THREE.WebGLRenderer();
-renderer.setSize(innerWidth, innerHeight);
+renderer.setSize(innerWidth,innerHeight);
 document.body.appendChild(renderer.domElement);
 
 // LUZ
-const light = new THREE.DirectionalLight(0xffffff, 1);
+const light = new THREE.DirectionalLight(0xffffff,1);
 light.position.set(10,20,10);
 scene.add(light);
 
-// === TERRENO ===
-function noise(x,z){
-  return Math.sin(x*0.2)*Math.cos(z*0.2)*1.5 +
-         Math.sin(x*0.05)*Math.cos(z*0.05)*3;
-}
-
-const geo = new THREE.PlaneGeometry(200,200,64,64);
-geo.rotateX(-Math.PI/2);
-
-for(let i=0;i<geo.attributes.position.count;i++){
-  let x = geo.attributes.position.getX(i);
-  let z = geo.attributes.position.getZ(i);
-  geo.attributes.position.setY(i, noise(x,z));
-}
-geo.computeVertexNormals();
-
-const ground = new THREE.Mesh(geo, new THREE.MeshLambertMaterial({color:0x228B22}));
+// === SUELO ===
+const ground = new THREE.Mesh(
+ new THREE.PlaneGeometry(200,200),
+ new THREE.MeshLambertMaterial({color:0x228B22})
+);
+ground.rotation.x=-Math.PI/2;
 scene.add(ground);
 
-// === JUGADOR ===
-let player = new THREE.Vector3(0,5,0);
+// === PLAYER (VISIBLE) ===
+const player = new THREE.Group();
 
-// === STATS ===
-let hp = 100, maxHP = 100;
-let ce = 100, maxCE = 100;
+// cuerpo simple (temporal)
+const body = new THREE.Mesh(
+ new THREE.CapsuleGeometry(0.5,1.5),
+ new THREE.MeshStandardMaterial({color:0x2222ff})
+);
+player.add(body);
 
-// === ESTADOS ===
-let domainActive = false;
-let domainTimer = 0;
-let healing = false;
+scene.add(player);
+player.position.y=2;
 
-// === DOMINIO VISUAL ===
-const domainGeo = new THREE.CircleGeometry(5, 32);
-const domainMat = new THREE.MeshBasicMaterial({color:0x00ffff, transparent:true, opacity:0.3});
-const domainMesh = new THREE.Mesh(domainGeo, domainMat);
-domainMesh.rotation.x = -Math.PI/2;
-scene.add(domainMesh);
-domainMesh.visible = false;
+// === HITBOX ===
+const playerBox = new THREE.Box3();
+const enemyBox = new THREE.Box3();
 
-// === ENEMIGOS ===
-let enemies = [];
+// === ENEMIGO ===
+const enemy = new THREE.Mesh(
+ new THREE.BoxGeometry(1,2,1),
+ new THREE.MeshLambertMaterial({color:0xff0000})
+);
+enemy.position.set(5,2,0);
+scene.add(enemy);
 
-function spawnEnemy(x,z){
-  const mesh = new THREE.Mesh(
-    new THREE.BoxGeometry(1,2,1),
-    new THREE.MeshLambertMaterial({color:0xff0000})
-  );
-  mesh.position.set(x,2,z);
-  scene.add(mesh);
+// === DASH ===
+let dashVel = new THREE.Vector3();
+let invul = false;
+let dashTime = 0;
 
-  enemies.push({
-    mesh: mesh,
-    hp: 50,
-    attackCooldown: 0
-  });
-}
-
-// generar enemigos
-for(let i=0;i<5;i++){
-  spawnEnemy(Math.random()*40-20, Math.random()*40-20);
-}
-
-// === UI ===
-function updateBars(){
-  hpFill.style.width = (hp/maxHP*100)+"%";
-  ceFill.style.width = (ce/maxCE*100)+"%";
-}
-
-// === COMBATE ===
-function hitEnemies(dmg){
-  enemies.forEach(e=>{
-    let dist = e.mesh.position.distanceTo(player);
-    if(dist < 3){
-      e.hp -= dmg;
-      if(e.hp <= 0){
-        scene.remove(e.mesh);
-      }
-    }
-  });
-}
-
-// BOTONES
-atk.onclick = ()=> hitEnemies(10);
-
-atk2.onclick = ()=>{
-  if(ce < 20) return;
-  ce -= 20;
-
-  let dmg = 20;
-  if(Math.random() < 0.05){
-    dmg *= 2.5;
-  }
-
-  hitEnemies(dmg);
+document.getElementById("dash").onclick=()=>{
+ dashVel.set(0,0,-0.5);
+ invul = true;
+ dashTime = 20;
 };
 
-dom.onclick = ()=>{
-  if(ce < 30) return;
-  ce -= 30;
-  domainActive = true;
-  domainTimer = 5;
-  domainMesh.visible = true;
+// === PARTÍCULAS ===
+let particles = [];
+
+function spawnParticles(pos){
+ for(let i=0;i<10;i++){
+   const p = new THREE.Mesh(
+     new THREE.SphereGeometry(0.1),
+     new THREE.MeshBasicMaterial({color:0x00ffff})
+   );
+   p.position.copy(pos);
+   p.vel = new THREE.Vector3(
+     (Math.random()-0.5)*0.2,
+     Math.random()*0.2,
+     (Math.random()-0.5)*0.2
+   );
+   scene.add(p);
+   particles.push(p);
+ }
+}
+
+// === ATAQUE ===
+document.getElementById("atk").onclick=()=>{
+ spawnParticles(player.position);
+
+ // HITBOX PRECISA
+ playerBox.setFromObject(player);
+ enemyBox.setFromObject(enemy);
+
+ if(playerBox.intersectsBox(enemyBox)){
+   console.log("HIT REAL");
+ }
 };
-
-heal.onclick = ()=>{
-  if(ce < 10) return;
-  healing = true;
-};
-
-// === JOYSTICK ===
-let joy = {x:0,y:0};
-const stick = document.getElementById("stick");
-const joystick = document.getElementById("joystick");
-
-joystick.addEventListener("touchmove", e=>{
-  const t = e.touches[0];
-  const rect = joystick.getBoundingClientRect();
-
-  let dx = t.clientX - (rect.left+50);
-  let dy = t.clientY - (rect.top+50);
-
-  const max = 40;
-  dx = Math.max(-max, Math.min(max, dx));
-  dy = Math.max(-max, Math.min(max, dy));
-
-  stick.style.left = (30+dx)+"px";
-  stick.style.top  = (30+dy)+"px";
-
-  joy.x = dx/max;
-  joy.y = dy/max;
-});
-
-joystick.addEventListener("touchend", ()=>{
-  joy.x = joy.y = 0;
-  stick.style.left = "30px";
-  stick.style.top = "30px";
-});
-
-// === CAMARA ===
-let lastTouch=null;
-document.addEventListener("touchmove", e=>{
-  if(e.touches.length==1){
-    let t = e.touches[0];
-    if(lastTouch){
-      let dx = t.clientX - lastTouch.x;
-      camera.rotation.y -= dx*0.005;
-    }
-    lastTouch = {x:t.clientX};
-  }
-});
-document.addEventListener("touchend", ()=> lastTouch=null);
 
 // === LOOP ===
 function animate(){
-  requestAnimationFrame(animate);
+ requestAnimationFrame(animate);
 
-  // MOVIMIENTO
-  const dir = new THREE.Vector3(joy.x,0,joy.y);
-  dir.applyAxisAngle(new THREE.Vector3(0,1,0), camera.rotation.y);
-  player.addScaledVector(dir, 0.1);
+ // DASH MOV
+ if(dashTime>0){
+   player.position.add(dashVel);
+   dashTime--;
+ } else {
+   invul=false;
+ }
 
-  player.y = noise(player.x, player.z)+2;
+ // PARTÍCULAS
+ particles.forEach(p=>{
+   p.position.add(p.vel);
+   p.material.opacity -= 0.02;
+ });
 
-  camera.position.set(player.x, player.y+5, player.z+10);
-  camera.lookAt(player);
+ particles = particles.filter(p=>p.material.opacity>0);
 
-  // CE regen
-  if(ce < maxCE) ce += 0.05;
+ // ENEMIGO ATACA
+ const dist = player.position.distanceTo(enemy.position);
+ if(dist<2 && !invul){
+   console.log("te golpearon");
+ }
 
-  // curación
-  if(healing){
-    if(ce > 0){
-      hp += 0.1;
-      ce -= 0.1;
-    } else healing = false;
-  }
+ // CAMARA
+ camera.position.set(player.position.x,5,player.position.z+10);
+ camera.lookAt(player.position);
 
-  hp = Math.min(hp, maxHP);
-  ce = Math.min(ce, maxCE);
-
-  // dominio
-  if(domainActive){
-    domainTimer -= 0.016;
-    domainMesh.position.set(player.x, player.y-1.9, player.z);
-
-    if(domainTimer <= 0){
-      domainActive = false;
-      domainMesh.visible = false;
-    }
-  }
-
-  // IA enemigos
-  enemies.forEach(e=>{
-    if(e.hp <= 0) return;
-
-    let dir = player.clone().sub(e.mesh.position).normalize();
-    e.mesh.position.addScaledVector(dir, 0.03);
-
-    let dist = e.mesh.position.distanceTo(player);
-
-    // ataque enemigo
-    if(dist < 2){
-      if(e.attackCooldown <= 0){
-
-        let evade = false;
-        if(domainActive && Math.random() < 0.5){
-          evade = true;
-        }
-
-        if(!evade){
-          hp -= 5;
-        }
-
-        e.attackCooldown = 60;
-      }
-    }
-
-    if(e.attackCooldown > 0){
-      e.attackCooldown--;
-    }
-  });
-
-  updateBars();
-  renderer.render(scene, camera);
+ renderer.render(scene,camera);
 }
-
 animate();
+
+// === GLTF (BASE LISTA) ===
+const loader = new THREE.GLTFLoader();
+
+// EJEMPLO (cuando tengas modelo):
+// loader.load("personaje.glb", gltf=>{
+//   scene.add(gltf.scene);
+// });
+
 </script>
 </body>
 </html>
